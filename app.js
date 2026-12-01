@@ -1,4 +1,6 @@
 const STORAGE_KEY = "gecko-shopping-list-v1";
+const BILLS = [100, 500, 1000, 2000];
+const MAX_SAVED = 999900;
 
 const ITEMS = [
   { id: "gecko", section: "list", name: "Leopard gecko", note: "4–5 in. Often in-store only.", cents: 2999, url: "https://www.petco.com/product/leopard-gecko-(eublepharis-macularius)" },
@@ -34,25 +36,45 @@ function money(cents) {
   return "$" + (cents / 100).toFixed(2);
 }
 
+function billLabel(cents) {
+  return "$" + cents / 100;
+}
+
+function billWords(cents) {
+  const n = cents / 100;
+  return n === 1 ? "1 dollar" : n + " dollars";
+}
+
+function readSavedCents(data) {
+  if (!data || typeof data.savedCents !== "number" || !Number.isFinite(data.savedCents)) return 0;
+  return Math.max(0, Math.min(MAX_SAVED, Math.round(data.savedCents)));
+}
+
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { checked: {}, countUvb: true };
+    if (!raw) return { checked: {}, countUvb: true, savedCents: 0 };
     const data = JSON.parse(raw);
     return {
       checked: data && data.checked && typeof data.checked === "object" ? data.checked : {},
-      countUvb: !data || data.countUvb !== false
+      countUvb: !data || data.countUvb !== false,
+      savedCents: readSavedCents(data)
     };
   } catch (e) {
-    return { checked: {}, countUvb: true };
+    return { checked: {}, countUvb: true, savedCents: 0 };
   }
 }
 
 function saveState() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ checked: state.checked, countUvb: state.countUvb }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    checked: state.checked,
+    countUvb: state.countUvb,
+    savedCents: state.savedCents
+  }));
 }
 
 const state = loadState();
+let lastSaved = state.savedCents;
 
 function activeItems() {
   return ITEMS.filter((item) => item.id !== "uvb" || state.countUvb);
@@ -71,7 +93,21 @@ function totals() {
       left += item.cents;
     }
   }
-  return { spent, left, done, total: items.length, complete: items.length > 0 && done === items.length };
+  const listTotal = spent + left;
+  const saved = state.savedCents;
+  const still = Math.max(0, listTotal - saved);
+  const progress = listTotal > 0 ? Math.min(100, (saved / listTotal) * 100) : 0;
+  return {
+    spent: spent,
+    left: left,
+    done: done,
+    total: items.length,
+    complete: items.length > 0 && done === items.length,
+    listTotal: listTotal,
+    saved: saved,
+    still: still,
+    progress: progress
+  };
 }
 
 function renderItem(item) {
@@ -88,18 +124,69 @@ function renderItem(item) {
   );
 }
 
+function renderBills(saved) {
+  return BILLS.map((cents) => {
+    const label = billLabel(cents);
+    const words = billWords(cents);
+    const minusOff = saved < cents;
+    const plusOff = saved + cents > MAX_SAVED;
+    return (
+      '<div class="bill">' +
+        '<div class="bill-amount">' + label + "</div>" +
+        '<div class="bill-actions">' +
+          '<button type="button" class="bill-btn minus" data-bill="' + cents + '" data-dir="minus" aria-label="Take away ' + words + '"' +
+            (minusOff ? ' disabled title="Not enough saved yet"' : "") + ">−</button>" +
+          '<button type="button" class="bill-btn plus" data-bill="' + cents + '" data-dir="plus" aria-label="Add ' + words + '"' +
+            (plusOff ? " disabled" : "") + ">+</button>" +
+        "</div>" +
+      "</div>"
+    );
+  }).join("");
+}
+
+function renderSavings(t, pop) {
+  const enough = t.listTotal > 0 && t.saved >= t.listTotal;
+  let status;
+  if (t.saved > t.listTotal && t.listTotal > 0) {
+    status = '<div class="savings-still enough" id="saved-still">You saved enough! Extra ' + money(t.saved - t.listTotal) + "</div>";
+  } else if (enough) {
+    status = '<div class="savings-still enough" id="saved-still">You saved enough for the whole list!</div>';
+  } else {
+    status = '<div class="savings-still" id="saved-still">Still needed ' + money(t.still) + "</div>";
+  }
+  const toward = Math.min(t.saved, t.listTotal);
+  return (
+    '<section class="savings' + (enough ? " enough" : "") + '" aria-label="Money saved">' +
+      '<div class="savings-readout" aria-live="polite" aria-atomic="true">' +
+        '<div class="savings-kicker">Total money saved</div>' +
+        '<div class="savings-total' + (pop ? " pop" : "") + '" id="saved-total">' + money(t.saved) + "</div>" +
+        '<div class="savings-bar" id="saved-progress" role="progressbar" aria-valuemin="0" aria-valuemax="' + t.listTotal + '" aria-valuenow="' + toward + '" aria-label="Saved toward the shopping list">' +
+          '<div class="savings-fill" style="width:' + t.progress.toFixed(2) + '%"></div>' +
+        "</div>" +
+        status +
+        '<div class="savings-goal" id="saved-goal">The whole list costs ' + money(t.listTotal) + "</div>" +
+      "</div>" +
+      '<p class="bills-hint">Tap + to add a bill. Tap − to take one out.</p>' +
+      '<div class="bills" role="group" aria-label="Dollar bills">' + renderBills(t.saved) + "</div>" +
+    "</section>"
+  );
+}
+
 function render() {
+  const pop = state.savedCents !== lastSaved;
+  lastSaved = state.savedCents;
   const t = totals();
   const list = ITEMS.filter((i) => i.section === "list");
   const need = ITEMS.filter((i) => i.section === "need");
   const uvb = ITEMS.find((i) => i.id === "uvb");
   const root = document.getElementById("app");
+  const y = window.scrollY;
   root.innerHTML =
     '<div class="sheet">' +
       '<header class="header">' +
         '<img class="header-gecko" src="icon-192.png" alt="">' +
         "<h1>My Leopard Gecko Shopping List</h1>" +
-        '<p class="tagline">Tap an item when you have it. Prices are from Petco.</p>' +
+        '<p class="tagline">Tap an item when you have it. Tap + on a bill when you save money. Prices are from Petco.</p>' +
       "</header>" +
       '<div class="totals" aria-live="polite">' +
         '<div class="stat"><div class="stat-label">Left to buy</div><div class="stat-value" id="left-value">' + money(t.left) + "</div>" +
@@ -107,6 +194,7 @@ function render() {
         '<div class="stat"><div class="stat-label">Spent so far</div><div class="stat-value spent" id="spent-value">' + money(t.spent) + "</div>" +
           '<div class="stat-meta" id="spent-meta">' + t.done + " checked</div></div>" +
       "</div>" +
+      renderSavings(t, pop) +
       '<div class="actions">' +
         '<button type="button" class="toggle" id="uvb-toggle" aria-pressed="' + state.countUvb + '">' +
           (state.countUvb ? "Optional UVB: counting" : "Optional UVB: not counting") +
@@ -124,9 +212,28 @@ function render() {
       "</div>" +
       '<footer class="footer"><p>Confirm prices at checkout. Live animals are often sold in store.</p></footer>' +
     "</div>";
+  if (y) window.scrollTo(0, y);
+}
+
+function changeSaved(delta) {
+  const next = Math.round((state.savedCents || 0) + delta);
+  state.savedCents = Math.min(MAX_SAVED, Math.max(0, next));
 }
 
 function onClick(e) {
+  const billBtn = e.target.closest("[data-bill]");
+  if (billBtn) {
+    if (billBtn.disabled) return;
+    const cents = Number(billBtn.getAttribute("data-bill"));
+    const dir = billBtn.getAttribute("data-dir");
+    if (!Number.isFinite(cents) || cents <= 0) return;
+    if (dir === "plus") changeSaved(cents);
+    else if (dir === "minus") changeSaved(-cents);
+    else return;
+    saveState();
+    render();
+    return;
+  }
   const reset = e.target.closest("#reset");
   if (reset) {
     state.checked = {};
@@ -156,5 +263,7 @@ document.getElementById("app").addEventListener("click", onClick);
 render();
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
+  });
 }

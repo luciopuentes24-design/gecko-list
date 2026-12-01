@@ -1,5 +1,5 @@
 // Offline cache: serve the cached copy first, refresh it in the background.
-const CACHE = "gecko-list-v1";
+const CACHE = "gecko-list-v2";
 const FILES = [
   "./",
   "index.html",
