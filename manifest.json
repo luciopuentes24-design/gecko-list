@@ -1,7 +1,7 @@
 {
   "name": "My Leopard Gecko Shopping List",
   "short_name": "Gecko List",
-  "description": "A shopping checklist for a leopard gecko setup, with running totals.",
+  "description": "A shopping checklist for a leopard gecko setup, with running totals and money saved.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
